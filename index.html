@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Precautionary Salting Advisor</title>
+<style>
+  :root { --ink:#1d2733; --muted:#5b6876; --line:#d9dee4; --bg:#f6f8fa; --salt:#b42318; --stand:#b54708; --none:#2e7d32; --closed:#667085; --accent:#1f5fa8; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:#12324f; color:#fff; padding:18px 22px; }
+  header h1 { margin:0; font-size:21px; }
+  header p { margin:4px 0 0; color:#c9d6e3; font-size:13.5px; }
+  main { max-width:1180px; margin:0 auto; padding:18px 16px 40px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin-bottom:16px; }
+  .warn { background:#fff4e5; border:1px solid #f5c26b; border-radius:8px; padding:9px 12px; font-size:14px; }
+  .banner { background:#b42318; color:#fff; font-weight:700; text-align:center; padding:10px; border-radius:8px; margin-bottom:12px; letter-spacing:.3px; }
+  textarea { width:100%; min-height:70px; font:inherit; padding:10px; border:1px solid var(--line); border-radius:8px; resize:vertical; }
+  button { font:inherit; border:1px solid var(--line); background:#fff; border-radius:999px; padding:6px 12px; cursor:pointer; margin:4px 6px 0 0; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); border-radius:8px; padding:8px 18px; font-weight:600; }
+  button:disabled { opacity:.55; cursor:wait; }
+  .answer { white-space:normal; }
+  .answer h3, .answer h4 { margin:12px 0 4px; }
+  .answer ul { margin:4px 0 8px 20px; padding:0; }
+  .meta { color:var(--muted); font-size:12.5px; margin-top:8px; }
+  table { border-collapse:collapse; width:100%; font-size:13.2px; }
+  th, td { border-bottom:1px solid var(--line); padding:6px 7px; text-align:left; vertical-align:top; }
+  th { background:#eef2f6; font-weight:600; position:sticky; top:0; }
+  .scroll { overflow-x:auto; }
+  .lvl { font-weight:700; white-space:nowrap; }
+  .SALT { color:var(--salt); } .STANDBY { color:var(--stand); } .NOACTION { color:var(--none); } .CLOSED, .NODATA { color:var(--closed); }
+  .small { font-size:12.5px; color:var(--muted); }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:820px) { .grid2 { grid-template-columns:1fr; } }
+  code { background:#eef2f6; padding:1px 4px; border-radius:4px; font-size:12.5px; }
+  details summary { cursor:pointer; font-weight:600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Precautionary Salting Advisor: Eastern &amp; Midland Regional Winter Service (fictional)</h1>
+  <p>Decision: which routes get precautionary salting tonight, and in what order, given the gritters available? For the Regional Winter Service Manager and the Duty Engineer.</p>
+</header>
+<main>
+  <div class="warn"><strong>AI can make mistakes; a person makes the final decision.</strong> This tool advises. The Duty Engineer decides each route's level by 17:00 and records it. Air temperature is not road-surface temperature.</div>
+
+  <div class="card" style="margin-top:16px">
+    <label for="q"><strong>Ask a question</strong> (each question re-reads the Sheet and the live Met Éireann forecast)</label>
+    <textarea id="q" placeholder="e.g. What should we do tonight?"></textarea>
+    <div>
+      <button class="primary" id="ask">Ask</button>
+      <span class="small">Examples:</span>
+      <button data-q="What should we do tonight? Give the level and reason for every route, and how the gritters are shared.">Tonight's decision</button>
+      <button data-q="Why is R08 Midlands Uplands at that level?">Why is R08 at that level?</button>
+      <button data-q="Which station has had the most cold nights, and is that rising or falling?">Most cold nights, trend</button>
+      <button data-q="How does the afternoon temperature and humidity change the chance of a cold night at Mullingar compared with Johnstown Castle?">Weather vs cold-night risk</button>
+      <button data-q="What spread rate should we use on the M50 tonight?">Out of scope</button>
+    </div>
+  </div>
+
+  <div id="out"></div>
+
+  <div class="card">
+    <details>
+      <summary>Sources and how this tool works</summary>
+      <ul>
+        <li><strong>Big data (stored summary):</strong> <code>summary.json</code>, computed once in <code>analysis/gritting_analysis.ipynb</code> from Met Éireann historical hourly data for six stations, 819,196 hourly rows from Oct 2010 to Apr 2026. CC BY 4.0, "Contains Met Éireann data". The tool reads this summary, never the raw rows.</li>
+        <li><strong>Live source:</strong> Met Éireann point forecast API (<code>openaccess.pf.api.met.ie</code>), CC BY 4.0. It is read through our Cloudflare Worker at each question. The forecast updates several times a day; the model run time is shown with each answer.</li>
+        <li><strong>Sheet:</strong> the routes and settings tabs of our Google Sheet, published as CSV and read at each question. Google can take up to about 5 minutes to republish an edit.</li>
+        <li><strong>Code computes, the brain explains:</strong> this page calculates every level and the truck allocation using the Decision Policy. Claude (Anthropic, via our server-side Worker; no key is in this page) only explains those results.</li>
+      </ul>
+    </details>
+  </div>
+</main>
+
+<script>
+// ===================== configuration (no keys here) =====================
+const WORKER = "https://gritting-brain.killianlarkin1997.workers.dev";
+const SHEET_BASE = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTSVpCBQFYBELMpqnFNmZhZjDT1qwdjAJ2zBu3f5Gcxqn7TQc4vM3PPN8Ap2NUkZ5lNMNFJW6fioWLC/pub?single=true&output=csv&gid=";
+const ROUTES_GID = "0", SETTINGS_GID = "119499589";
+const SUMMARY_URL = "summary.json";
+const PRICE_IN = 2.0, PRICE_OUT = 10.0;   // USD per million tokens, Claude Sonnet 5.5 list price
+const TZ = "Europe/Dublin";
+
+// ===================== small helpers =====================
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+const fmtT = d => new Date(d).toLocaleString("en-IE", { timeZone: TZ, weekday:"short", day:"2-digit", month:"short", hour:"2-digit", minute:"2-digit" });
+const r1 = x => x == null || isNaN(x) ? null : Math.round(x * 10) / 10;
+
+function parseCSV(text) {
+  const rows = []; let row = [], cell = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i+1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+    else if (c === '"') q = true;
+    else if (c === ",") { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i+1] === "\n") i++; row.push(cell); rows.push(row); row = []; cell = ""; }
+    else cell += c;
+  }
+  if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
+  const head = rows.shift().map(h => h.trim());
+  return rows.filter(r => r.some(v => v.trim() !== "")).map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? "").trim()])));
+}
+
+async function getText(url) {
+  const r = await fetch(url, { cache: "no-store" });
+  if (!r.ok) throw new Error(url + " returned " + r.status);
+  return r.text();
+}
+
+// ===================== tonight's window (Policy: night = 16:00 to 10:00) =====================
+function nightWindow(now) {
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  if (now.getUTCHours() < 10) d.setUTCDate(d.getUTCDate() - 1);   // still inside last night's window
+  const start = new Date(d.getTime() + 16 * 3600e3);
+  const end = new Date(d.getTime() + 34 * 3600e3);                 // 10:00 next day
+  return { start, end };
+}
+
+function tband(t) { return t <= 2 ? "<=2" : t <= 4 ? "2-4" : t <= 6 ? "4-6" : t <= 8 ? "6-8" : ">8"; }
+
+// Per-station live numbers from the forecast (Policy Rule 2 and 3)
+function stationLive(fc, win) {
+  if (!fc || fc.error || !fc.hours || !fc.hours.length) return { ok: false, error: fc && fc.error ? fc.error : "no forecast returned" };
+  const s = win.start.getTime(), e = win.end.getTime();
+  const hrs = fc.hours.filter(h => { const t = Date.parse(h.t); return t >= s && t <= e && h.temp != null; });
+  if (!hrs.length) return { ok: false, error: "forecast has no hours inside tonight's window" };
+  let at16 = hrs.find(h => Date.parse(h.t) === s), sub = false;
+  if (!at16) { at16 = hrs[0]; sub = true; }
+  let minH = hrs[0];
+  for (const h of hrs) if (h.temp < minH.temp) minH = h;
+  const pr = (fc.precip || []).filter(p => Date.parse(p.from) >= s && Date.parse(p.to) <= e);
+  const wet = pr.filter(p => (p.mm ?? 0) > 0 || (p.prob ?? 0) >= 30);
+  const maxProb = pr.reduce((m, p) => Math.max(m, p.prob ?? 0), 0);
+  const totMM = pr.reduce((m, p) => m + (p.mm ?? 0), 0);
+  const ddMin = minH.dewpt == null ? null : minH.temp - minH.dewpt;
+  const moistRain = wet.length > 0, moistDew = ddMin != null && ddMin <= 1.0;
+  const dd16 = at16.dewpt == null ? null : at16.temp - at16.dewpt;
+  return {
+    ok: true, hours_in_window: hrs.length,
+    t16: at16.temp, t16_time: at16.t, t16_substituted: sub,
+    dd16: r1(dd16), cnp_moist_band: dd16 != null && dd16 <= 2.0 ? "moist" : "dry",
+    fmin: minH.temp, fmin_time: minH.t, dd_at_fmin: r1(ddMin),
+    rain_mm_total: r1(totMM), max_rain_prob_pct: r1(maxProb), wet_hours: wet.length,
+    moist: moistRain || moistDew,
+    moist_reason: moistRain ? `rain forecast in ${wet.length} hour(s) (total ${r1(totMM)} mm, max probability ${r1(maxProb)}%)`
+               : moistDew ? `dew-point depression ${r1(ddMin)} °C at the FMIN hour (≤ 1 °C)` : "no rain forecast and dew-point depression at FMIN hour > 1 °C",
+    model_run: fc.model_run, created: fc.created, next_run: fc.next_run, url: fc.url,
+  };
+}
+
+// ===================== Decision Policy (code computes) =====================
+const LEVELS = ["NO ACTION", "STANDBY", "SALT"];
+
+function decideRoute(route, st, live, summary) {
+  const notes = (route.notes || "").toLowerCase();
+  const out = {
+    route_id: route.route_id, route_name: route.route_name, station_id: Number(route.station_id),
+    station: st ? st.station : route.station_name, priority: Number(route.priority) || 9,
+    salt_t_per_run: Number(route.salt_t_per_run) || 0, notes: route.notes || "",
+    override_min_temp: route.override_min_temp || "", override_crew: route.override_crew || "",
+    reasons: [], note_actions: [],
+  };
+  const crewRaw = (route.override_crew || route.crew || "").toLowerCase();
+  out.crew = crewRaw;
+  out.crew_source = route.override_crew ? "override_crew (rehearsal)" : "crew column";
+  out.base_pct = st ? st.cold_pct : null;
+  out.priority_access = notes.includes("priority access");
+
+  if (notes.includes("closed")) { out.level = "CLOSED"; out.reasons.push("Notes say 'closed': route excluded (Rule 4)."); return out; }
+  if (!st) { out.level = "NO DATA"; out.reasons.push(`Station ${route.station_id} is not in the stored summary.`); return out; }
+
+  if (!live.ok) {
+    out.level = "NO LIVE DATA";
+    out.reasons.push(`Live forecast unavailable (${live.error}). No level from live data (Rule 3). Check the forecast manually.`);
+    out.cnp_note = "historical only, check forecast manually";
+    return out;
+  }
+
+  // CNP from stored summary
+  const tb = tband(live.t16);
+  const cell = summary.cnp_lookup.find(c => c.station_id === out.station_id && c.tband === tb && c.moist === live.cnp_moist_band);
+  out.cnp_band = `${tb} °C, ${live.cnp_moist_band}`;
+  out.cnp_pct = cell ? cell.cnp_used_pct : null;
+  out.cnp_n = cell ? (cell.low_n ? cell.pooled_n : cell.n) : null;
+  out.cnp_pooled = cell ? !!cell.low_n : false;
+
+  // FMIN (live, unless rehearsal override)
+  const ov = route.override_min_temp !== "" && !isNaN(Number(route.override_min_temp));
+  out.fmin = ov ? Number(route.override_min_temp) : live.fmin;
+  out.fmin_source = ov ? "override_min_temp (rehearsal)" : `Met Éireann forecast, lowest hour ${fmtT(live.fmin_time)}`;
+  out.live_fmin = live.fmin;
+  out.moist = live.moist;
+
+  const th = summary.thresholds;
+  let lvl = 0;
+  if (out.fmin <= th.fmin_salt_c) { lvl = 2; out.reasons.push(`FMIN ${out.fmin} °C ≤ ${th.fmin_salt_c} °C → SALT`); }
+  else if (out.fmin <= th.fmin_salt_if_moist_c && out.moist) { lvl = 2; out.reasons.push(`FMIN ${out.fmin} °C ≤ ${th.fmin_salt_if_moist_c} °C and MOIST = yes → SALT`); }
+  else if (out.cnp_pct != null && out.cnp_pct >= th.salt_if_cnp_pct_at_least) { lvl = 2; out.reasons.push(`CNP ${out.cnp_pct}% ≥ ${th.salt_if_cnp_pct_at_least}% → SALT`); }
+  else if (out.fmin <= th.fmin_standby_c) { lvl = 1; out.reasons.push(`FMIN ${out.fmin} °C ≤ ${th.fmin_standby_c} °C → STANDBY`); }
+  else if (out.cnp_pct != null && out.cnp_pct >= out.base_pct) { lvl = 1; out.reasons.push(`CNP ${out.cnp_pct}% ≥ BASE ${out.base_pct}% → STANDBY`); }
+  else out.reasons.push(`FMIN ${out.fmin} °C > ${th.fmin_standby_c} °C and CNP ${out.cnp_pct}% < BASE ${out.base_pct}% → NO ACTION`);
+  out.rule2_level = LEVELS[lvl];
+
+  // Notes (Rule 4), applied after Rule 2: step-up keywords first, then residual salt
+  const up = ["exposed", "bridge", "high ground"].find(k => notes.includes(k));
+  if (up && lvl < 2) { lvl++; out.note_actions.push(`Note '${up}': moved up one level to ${LEVELS[lvl]}`); }
+  else if (up) out.note_actions.push(`Note '${up}': already SALT, no change`);
+  if (notes.includes("residual salt")) {
+    if (lvl === 2 && !out.moist) { lvl = 1; out.note_actions.push("Note 'residual salt' and MOIST = no: SALT dropped to STANDBY"); }
+    else out.note_actions.push(`Note 'residual salt': no change (${lvl === 2 ? "MOIST = yes" : "not at SALT"})`);
+  }
+  if (out.priority_access) out.note_actions.push("Note 'priority access': used as a tie-break when allocating trucks");
+  const known = ["exposed", "bridge", "high ground", "residual salt", "priority access", "closed"];
+  if (route.notes && !known.some(k => notes.includes(k))) out.note_actions.push(`Note shown for the Duty Engineer, not acted on: "${route.notes}"`);
+  out.level = LEVELS[lvl];
+  return out;
+}
+
+// Rule 5: share the gritters
+function allocate(results, settings) {
+  const trucks = Number(settings.trucks_available) || 0;
+  const stock = Number(settings.salt_stock_t) || 0, reserve = Number(settings.salt_reserve_t) || 0;
+  const salt = results.filter(r => r.level === "SALT");
+  salt.sort((a, b) => a.priority - b.priority || (b.cnp_pct ?? -1) - (a.cnp_pct ?? -1) || a.fmin - b.fmin
+                      || (b.priority_access - a.priority_access) || a.route_id.localeCompare(b.route_id));
+  salt.forEach((r, i) => r.rank = i + 1);
+  const crewed = salt.filter(r => r.crew === "yes");
+  salt.filter(r => r.crew !== "yes").forEach(r => r.allocation = `SALT – UNRESOURCED (no crew: ${r.crew_source} = "${r.crew || "blank"}")`);
+
+  const plan = crewed.slice(0, trucks);
+  const planSalt = plan.reduce((s, r) => s + r.salt_t_per_run, 0);
+  let reserveRule = false, used = plan;
+  if (stock - planSalt < reserve) {
+    reserveRule = true;
+    used = crewed.filter(r => r.priority === 1).slice(0, trucks);
+    crewed.filter(r => r.priority !== 1).forEach(r => r.allocation = "SALT – HELD (salt reserve rule: only Priority 1 allocated; Manager to decide)");
+  }
+  used.forEach((r, i) => r.allocation = `SALT – ALLOCATED (truck ${i + 1} of ${trucks})`);
+  crewed.filter(r => !r.allocation).forEach(r => r.allocation = "SALT – UNRESOURCED (no truck left: arrange mutual aid or a contractor)");
+  results.filter(r => r.level !== "SALT").forEach(r => r.allocation = r.level);
+  const usedSalt = used.reduce((s, r) => s + r.salt_t_per_run, 0);
+  return {
+    trucks_available: trucks, salt_routes: salt.length, allocated: used.length,
+    unresourced: salt.filter(r => /UNRESOURCED/.test(r.allocation)).map(r => r.route_id),
+    held_by_reserve: salt.filter(r => /HELD/.test(r.allocation)).map(r => r.route_id),
+    salt_stock_t: stock, salt_reserve_t: reserve, salt_used_t: r1(usedSalt), stock_after_t: r1(stock - usedSalt),
+    reserve_rule_applied: reserveRule,
+    order: salt.map(r => r.route_id),
+  };
+}
+
+// ===================== gather all evidence (each question) =====================
+let SUMMARY = null;
+async function gather() {
+  const now = new Date();
+  if (!SUMMARY) SUMMARY = JSON.parse(await getText(SUMMARY_URL));
+  const t0 = Date.now();
+  const [routesTxt, settingsTxt] = await Promise.all([
+    getText(SHEET_BASE + ROUTES_GID + "&t=" + t0), getText(SHEET_BASE + SETTINGS_GID + "&t=" + t0)]);
+  const routes = parseCSV(routesTxt);
+  const settings = Object.fromEntries(parseCSV(settingsTxt).map(r => [r.setting, r.value]));
+  const sheetRead = new Date();
+
+  const stations = SUMMARY.stations;
+  const ids = [...new Set(routes.map(r => Number(r.station_id)))];
+  const pts = ids.map(id => stations.find(s => s.station_id === id)).filter(Boolean).map(s => `${s.station_id}:${s.lat}:${s.lon}`).join(",");
+  let fc = { stations: {} }, fcErr = null;
+  try {
+    const r = await fetch(`${WORKER}/forecast?points=${pts}`, { cache: "no-store" });
+    fc = await r.json();
+    if (!r.ok) fcErr = fc.error || ("HTTP " + r.status);
+  } catch (e) { fcErr = e.message; }
+
+  const win = nightWindow(now);
+  const live = {};
+  for (const id of ids) live[id] = stationLive(fc.stations ? fc.stations[id] : null, win);
+  if (fcErr) for (const id of ids) live[id] = { ok: false, error: fcErr };
+
+  const results = routes.map(rt => decideRoute(rt, stations.find(s => s.station_id === Number(rt.station_id)), live[Number(rt.station_id)], SUMMARY));
+  const alloc = allocate(results, settings);
+  const rehearsal = routes.some(r => r.override_min_temp !== "" || r.override_crew !== "");
+  return { now, win, routes, settings, sheetRead, fc, live, results, alloc, rehearsal };
+}
+
+// ===================== the brain explains =====================
+const POLICY = `DECISION POLICY: Precautionary Salting (Eastern & Midland Regional Winter Service, fictional)
+1. Who decides: the Duty Engineer runs this tool at 14:30 and 16:30 and decides each route's level by 17:00; STANDBY routes are re-checked by 21:00. Only the Regional Winter Service Manager approves exceptions (unresourced routes, using the salt reserve, overriding the tool). The tool advises; a person decides.
+2. Numbers: FMIN = lowest forecast air temperature 16:00-10:00 tonight at the route's station. MOIST = yes if any forecast rain in the window (mm > 0 or probability >= 30%) or dew-point depression <= 1 C at the FMIN hour. CNP = historical share (Nov-Mar 2010/11-2025/26) of nights at that station whose minimum fell to <= 1.0 C, given the same 16:00 temperature band (<=2, 2-4, 4-6, 6-8, >8 C) and 16:00 moisture band (moist = temp minus dew point <= 2 C). Cells with fewer than 30 nights use the six-station pooled value. BASE = the station's overall Nov-Mar cold-night rate.
+   Levels, first match wins: SALT if FMIN <= 0.0, or FMIN <= 1.0 with MOIST = yes, or CNP >= 50%. STANDBY if FMIN <= 2.0 or CNP >= BASE. Otherwise NO ACTION.
+3. Live source: FMIN, MOIST and the 16:00 values come from the Met Eireann forecast read at the moment of the question. If 16:00 has passed, the first available forecast hour stands in for 16:00 and the tool says so. If the forecast is unavailable, no level is given from live data; CNP is shown as historical only.
+4. Rehearsal columns: override_min_temp replaces FMIN for that route; override_crew replaces crew availability. If either is filled, every answer starts "REHEARSAL - not for operational use". Notes (case-insensitive) applied after Rule 2: 'exposed', 'bridge' or 'high ground' move the route up one level; 'residual salt' drops SALT to STANDBY only if MOIST = no; 'closed' excludes the route; 'priority access' is a tie-break; any other note is shown word for word and not acted on.
+5. Limited resource: trucks_available from the settings tab; each SALT route uses one truck-run; routes with crew = no cannot be allocated. Rank SALT routes by priority class (1 first), then CNP (higher first), then FMIN (lower first), then 'priority access' note, then route_id. Trucks go down the list; leftovers are SALT - UNRESOURCED and the Manager arranges mutual aid or a contractor. If salt stock after tonight would fall below salt_reserve_t, only Priority 1 routes are allocated and the Manager is told.
+6. Not covered (say so and name the owner): motorways and TII-contracted routes (TII / its contractor); snow ploughing and severe-weather response (Severe Weather Plan / Crisis Management Team); footpaths, cycleways, local roads not in the plan (Area Engineer); salt spread rates (TII AM-PAV-06051 spread-rate tables); road-surface temperatures, which this tool does not have (TII RWIS / RoadDSS Manager); salt procurement, rosters, claims (Winter Service Manager / Roads Manager).`;
+
+const SYSTEM = `You are the explanation layer of a decision-support tool for a regional winter road service in Ireland (a fictional organisation; the routes are fictional). The page's code has ALREADY applied the Decision Policy below and computed every level and the truck allocation. Your job is to explain those results to the Duty Engineer in plain English.
+
+Rules for you:
+- Never change or recompute a level or the allocation. Report the code's results exactly. If you think a result looks inconsistent with the policy, say so plainly as a flag for the person to check, but still report the code's result.
+- Use only the numbers in the EVIDENCE message. For every number say where it came from: "Met Éireann forecast (model run <time>)", "stored summary (Met Éireann hourly data 2010/11-2025/26)", or "Sheet". Give times in Irish time as provided.
+- If "rehearsal" is true, begin your answer with the line: REHEARSAL - not for operational use.
+- For big-data questions, answer only from the stored-summary figures provided (stations and cnp_lookup), and name the figure you used. If the summary cannot answer, say so.
+- If the question is outside the policy (see Rule 6) or the evidence cannot answer it, say so in one or two sentences and name who it goes to. Do not invent figures.
+- Be concise: short paragraphs and bullet lists, no tables, no more than about 350 words unless the user asks for every route (then one line per route).
+- End with: "A person makes the final decision."
+
+${POLICY}`;
+
+function evidenceFor(g) {
+  const st = SUMMARY.stations.map(s => ({ station_id: s.station_id, station: s.station, winter_nights: s.nights, cold_night_pct_BASE: s.cold_pct,
+    frost_night_pct: s.frost_pct, ice_risk_pct: s.ice_risk_pct, median_hours_after_16h_to_first_cold_hour: s.median_hours_to_first_cold_after_16h,
+    trend_cold_nights_per_decade: s.slope_nights_per_decade, avg_cold_nights_first5_winters: s.first5_avg, avg_cold_nights_last5_winters: s.last5_avg,
+    mean_NovMar_temp_C: s.mean_NovMar_temp_C }));
+  const live = {};
+  for (const [id, L] of Object.entries(g.live)) live[id] = !L.ok ? { error: L.error } : {
+    model_run: L.model_run ? fmtT(L.model_run) : null, sixteen_hundred_values_from: fmtT(L.t16_time) + (L.t16_substituted ? " (16:00 already passed: first available forecast hour used)" : ""),
+    temp_16h_C: L.t16, dewpoint_depression_16h_C: L.dd16, cnp_moisture_band: L.cnp_moist_band,
+    FMIN_C: L.fmin, FMIN_time: fmtT(L.fmin_time), dewpoint_depression_at_FMIN_C: L.dd_at_fmin,
+    rain_total_mm: L.rain_mm_total, max_rain_probability_pct: L.max_rain_prob_pct, MOIST: L.moist ? "yes" : "no", moist_reason: L.moist_reason };
+  const routes = g.results.map(r => ({ route_id: r.route_id, route_name: r.route_name, station: `${r.station} (${r.station_id})`, priority: r.priority,
+    LEVEL: r.level, allocation: r.allocation, rank_among_salt: r.rank ?? null, rule2_level_before_notes: r.rule2_level ?? null,
+    FMIN_C: r.fmin ?? null, FMIN_source: r.fmin_source ?? null, MOIST: r.moist == null ? null : (r.moist ? "yes" : "no"),
+    CNP_pct: r.cnp_pct ?? null, CNP_band: r.cnp_band ?? null, CNP_nights_in_cell: r.cnp_n ?? null, CNP_uses_pooled_value: r.cnp_pooled ?? null,
+    BASE_pct: r.base_pct, crew: r.crew, crew_source: r.crew_source, salt_t_per_run: r.salt_t_per_run,
+    notes: r.notes, override_min_temp: r.override_min_temp, override_crew: r.override_crew,
+    rule_applied: r.reasons, note_actions: r.note_actions }));
+  return {
+    question_time: fmtT(g.now), tonight_window: `${fmtT(g.win.start)} to ${fmtT(g.win.end)}`, rehearsal: g.rehearsal,
+    sources: {
+      sheet: `Google Sheet tabs 'routes' and 'settings', read ${fmtT(g.sheetRead)}`,
+      live_forecast: `Met Éireann point forecast API (CC BY 4.0), fetched ${g.fc.fetched_at ? fmtT(g.fc.fetched_at) : "failed"}`,
+      stored_summary: `summary.json generated ${SUMMARY.generated_at} from ${SUMMARY.source.rows_used.toLocaleString("en-IE")} Met Éireann hourly rows, ${SUMMARY.source.period[0].slice(0,10)} to ${SUMMARY.source.period[1].slice(0,10)}`,
+    },
+    settings: g.settings, allocation_summary: g.alloc, live_by_station: live, routes,
+    stored_summary: { definitions: SUMMARY.definitions, regional_pooled_cold_pct: SUMMARY.regional_pooled_cold_pct, stations: st,
+      cnp_lookup: SUMMARY.cnp_lookup.map(c => `${c.station}|${c.tband}|${c.moist}|n=${c.n}|cnp=${c.cnp_pct}%|used=${c.cnp_used_pct}%${c.low_n ? "(pooled)" : ""}`) },
+  };
+}
+
+// ===================== rendering =====================
+function md(text) {
+  const lines = esc(text).split(/\r?\n/); let html = "", inList = false;
+  const inline = s => s.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/`([^`]+)`/g, "<code>$1</code>");
+  for (const ln of lines) {
+    const li = ln.match(/^\s*[-*•]\s+(.*)/);
+    if (li) { if (!inList) { html += "<ul>"; inList = true; } html += `<li>${inline(li[1])}</li>`; continue; }
+    if (inList) { html += "</ul>"; inList = false; }
+    const h = ln.match(/^(#{1,4})\s+(.*)/);
+    if (h) html += `<h4>${inline(h[2])}</h4>`;
+    else if (ln.trim()) html += `<p style="margin:6px 0">${inline(ln)}</p>`;
+  }
+  return html + (inList ? "</ul>" : "");
+}
+
+function workingHTML(g) {
+  const lvlCls = l => (l || "").replace(/[^A-Z]/g, "");
+  const st = Object.entries(g.live).map(([id, L]) => {
+    const s = SUMMARY.stations.find(x => x.station_id === Number(id));
+    if (!L.ok) return `<tr><td>${esc(s ? s.station : id)} (${id})</td><td colspan="7" class="NODATA">Forecast unavailable: ${esc(L.error)}</td></tr>`;
+    return `<tr><td>${esc(s.station)} (${id})</td><td>${L.t16} °C at ${esc(fmtT(L.t16_time))}${L.t16_substituted ? " <em>(16:00 passed: first forecast hour used)</em>" : ""}</td>
+      <td>${L.dd16} °C → ${L.cnp_moist_band}</td><td><strong>${L.fmin} °C</strong> at ${esc(fmtT(L.fmin_time))}</td>
+      <td>${L.rain_mm_total} mm, max ${L.max_rain_prob_pct}%</td><td>${L.moist ? "yes" : "no"} <span class="small">(${esc(L.moist_reason)})</span></td>
+      <td>${esc(L.model_run ? fmtT(L.model_run) : "?")}</td><td>${s.cold_pct}%</td></tr>`;
+  }).join("");
+  const rt = g.results.map(r => `<tr>
+      <td>${esc(r.route_id)}</td><td>${esc(r.route_name)}</td><td>${esc(r.station)}</td><td>${r.priority}</td>
+      <td>${r.fmin ?? "–"}${r.fmin != null ? " °C" : ""}${r.override_min_temp ? " <strong>(override)</strong>" : ""}</td>
+      <td>${r.moist == null ? "–" : r.moist ? "yes" : "no"}</td>
+      <td>${r.cnp_pct ?? "–"}${r.cnp_pct != null ? "%" : ""} <span class="small">${esc(r.cnp_band || "")}${r.cnp_n ? ", n=" + r.cnp_n : ""}${r.cnp_pooled ? ", pooled" : ""}</span></td>
+      <td>${r.base_pct ?? "–"}%</td>
+      <td class="small">${esc(r.reasons.join("; "))}${r.note_actions.length ? "<br>" + esc(r.note_actions.join("; ")) : ""}</td>
+      <td class="lvl ${lvlCls(r.level)}">${esc(r.level)}</td>
+      <td class="small">${esc(r.crew)}${r.override_crew ? " <strong>(override)</strong>" : ""}</td>
+      <td class="small">${esc(r.allocation)}</td></tr>`).join("");
+  const a = g.alloc;
+  return `
+  <div class="card"><h3 style="margin-top:0">Working: computed by code from the Decision Policy</h3>
+    <p class="small">Question asked ${esc(fmtT(g.now))}. Tonight's window: ${esc(fmtT(g.win.start))} to ${esc(fmtT(g.win.end))} (Irish time).
+     Sheet read ${esc(fmtT(g.sheetRead))}. Forecast fetched ${esc(g.fc.fetched_at ? fmtT(g.fc.fetched_at) : "failed")} from Met Éireann (CC BY 4.0).
+     CNP and BASE from the stored summary (${SUMMARY.source.rows_used.toLocaleString("en-IE")} Met Éireann hourly rows, 2010/11 to 2025/26).</p>
+    <h4>Live numbers by station (Met Éireann forecast)</h4>
+    <div class="scroll"><table><tr><th>Station</th><th>16:00 temp</th><th>16:00 dew-point depression → CNP band</th><th>FMIN</th><th>Rain in window</th><th>MOIST</th><th>Model run</th><th>BASE</th></tr>${st}</table></div>
+    <h4>Routes (Sheet + policy)</h4>
+    <div class="scroll"><table><tr><th>Route</th><th>Name</th><th>Station</th><th>Pri</th><th>FMIN</th><th>MOIST</th><th>CNP (stored summary)</th><th>BASE</th><th>Rule applied</th><th>Level</th><th>Crew</th><th>Allocation</th></tr>${rt}</table></div>
+    <p class="small"><strong>Gritters:</strong> ${a.trucks_available} available, ${a.salt_routes} route(s) at SALT, ${a.allocated} allocated${a.order.length ? " in order " + esc(a.order.join(", ")) : ""}.
+     Unresourced: ${esc(a.unresourced.join(", ") || "none")}. Held by salt reserve: ${esc(a.held_by_reserve.join(", ") || "none")}.
+     Salt: ${a.salt_stock_t} t in stock, ${a.salt_used_t} t used tonight, ${a.stock_after_t} t after (reserve ${a.salt_reserve_t} t${a.reserve_rule_applied ? ", <strong>reserve rule applied</strong>" : ""}).</p>
+  </div>`;
+}
+
+async function ask() {
+  const q = $("q").value.trim();
+  if (!q) { $("q").focus(); return; }
+  const btns = document.querySelectorAll("button"); btns.forEach(b => b.disabled = true);
+  $("out").innerHTML = `<div class="card">Reading the Sheet and the live Met Éireann forecast…</div>`;
+  let g;
+  try { g = await gather(); }
+  catch (e) { $("out").innerHTML = `<div class="card NODATA">Could not read the Sheet or the stored summary: ${esc(e.message)}. No advice given.</div>`; btns.forEach(b => b.disabled = false); return; }
+  const banner = g.rehearsal ? `<div class="banner">REHEARSAL: not for operational use (a rehearsal column in the Sheet is filled)</div>` : "";
+  $("out").innerHTML = banner + `<div class="card"><strong>Q:</strong> ${esc(q)}<div class="answer" id="ans"><p class="small">Asking Claude to explain the computed results…</p></div></div>` + workingHTML(g);
+  try {
+    const r = await fetch(`${WORKER}/ask`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ system: SYSTEM, messages: [{ role: "user", content: `EVIDENCE (computed by the page's code just now):\n${JSON.stringify(evidenceFor(g))}\n\nQUESTION: ${q}` }] }) });
+    const d = await r.json();
+    if (!r.ok || d.error) throw new Error(d.error || ("HTTP " + r.status));
+    const u = d.usage || {};
+    const cost = ((u.input_tokens || 0) * PRICE_IN + (u.output_tokens || 0) * PRICE_OUT) / 1e6;
+    $("ans").innerHTML = md(d.reply) + `<div class="meta">Model: ${esc(d.model)} · ${u.input_tokens ?? "?"} tokens in, ${u.output_tokens ?? "?"} out · about $${cost.toFixed(4)} for this answer (list price) · AI can make mistakes; a person makes the final decision.</div>`;
+  } catch (e) {
+    $("ans").innerHTML = `<p class="NODATA">The AI explanation is unavailable (${esc(e.message)}). The computed working below is still valid; read the levels from the table.</p>`;
+  }
+  btns.forEach(b => b.disabled = false);
+}
+
+$("ask").onclick = ask;
+$("q").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) ask(); });
+document.querySelectorAll("button[data-q]").forEach(b => b.onclick = () => { $("q").value = b.dataset.q; ask(); });
+</script>
+</body>
+</html>
