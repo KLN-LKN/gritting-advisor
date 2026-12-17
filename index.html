@@ -359,7 +359,8 @@ function workingHTML(g) {
     const s = SUMMARY.stations.find(x => x.station_id === Number(id));
     if (!L.ok) return `<tr><td>${esc(s ? s.station : id)} (${id})</td><td colspan="7" class="NODATA">Forecast unavailable: ${esc(L.error)}</td></tr>`;
     return `<tr><td>${esc(s.station)} (${id})</td><td>${L.t16} °C at ${esc(fmtT(L.t16_time))}${L.t16_substituted ? " <em>(16:00 passed: first forecast hour used)</em>" : ""}</td>
-      <td>${L.dd16} °C → ${L.cnp_moist_band}</td><td><strong>${L.fmin} °C</strong> at ${esc(fmtT(L.fmin_time))}</td>
+      <td>${L.dd16} °C → ${L.cnp_moist_band}</td><td><strong>${L.fmin} °C</strong> at ${esc(fmtT(L.fmin_time))}
+        ${L.url ? `<br><a class="small" href="${esc(L.url)}" target="_blank" rel="noopener">check at source</a> <span class="small">(Ctrl+F: <code>from="${esc(L.fmin_time)}" to="${esc(L.fmin_time)}"</code>)</span>` : ""}</td>
       <td>${L.rain_mm_total} mm, max ${L.max_rain_prob_pct}%</td><td>${L.moist ? "yes" : "no"} <span class="small">(${esc(L.moist_reason)})</span></td>
       <td>${esc(L.model_run ? fmtT(L.model_run) : "?")}</td><td>${s.cold_pct}%</td></tr>`;
   }).join("");
